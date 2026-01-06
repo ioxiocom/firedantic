@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "firedantic"
-version = "0.12.0"
+version = "0.13.0"
 description = "Pydantic base models for Firestore"
 authors = ["IOXIO Ltd"]
 license = "BSD-3-Clause"
@@ -29,6 +29,7 @@ pytest = "^8.3.4"
 pytest-asyncio = "^0.25.3"
 black = "^25.1.0"
 watchdog = "^6.0.0"
+pytest-cov = "^7.0.0"
 
 [build-system]
 requires = ["poetry-core>=1.0.0"]
