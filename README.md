@@ -107,6 +107,34 @@ The query operators are found at
 If your model customizes the document ID field by extending `BareModel`, use
 `get_by_doc_ids()` instead of `get_by_ids()`.
 
+### Atomic increments
+
+Numeric fields can be incremented atomically without first reloading and saving the
+whole model. Pass a negative amount to decrement the value.
+
+```python
+from firedantic import Model
+
+
+class Product(Model):
+    __collection__ = "products"
+    product_id: str
+    stock: int
+
+
+product = Product(product_id="abc-123", stock=10)
+product.save()
+
+product.increment("stock", 5)
+assert product.stock == 15
+
+product.increment("stock", -3)
+assert product.stock == 12
+```
+
+This uses Firestore's atomic increment operation. If the field does not exist or the
+current field value is not numeric, Firestore sets the field to the given amount.
+
 ### Async usage
 
 Firedantic can also be used in an async way, like this:
@@ -136,12 +164,16 @@ configure(client, prefix="firedantic-test-")
 class Person(AsyncModel):
     __collection__ = "persons"
     name: str
+    login_count: int = 0
 
 
 async def main():
     alice = Person(name="Alice")
     await alice.save()
     print(f"Saved Alice as {alice.id}")
+    await alice.increment("login_count")
+    print(f"Alice has logged in {alice.login_count} time(s)")
+
     bob = Person(name="Bob")
     await bob.save()
     print(f"Saved Bob as {bob.id}")
@@ -350,10 +382,12 @@ The following methods can be used in a transaction:
 - `Model.get_by_doc_ids(transaction=transaction)`
 - `Model.get_by_id(transaction=transaction)`
 - `Model.get_by_ids(transaction=transaction)`
+- `Model.increment("field", amount, transaction=transaction)`
 - `Model.reload(transaction=transaction)`
 - `Model.save(transaction=transaction)`
 - `SubModel.get_by_id(transaction=transaction)`
 - `SubModel.get_by_ids(transaction=transaction)`
+- `SubModel.increment("field", amount, transaction=transaction)`
 
 When using transactions, note that read operations must come before write operations.
 

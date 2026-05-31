@@ -1,4 +1,5 @@
 from operator import attrgetter
+from typing import Optional
 from uuid import uuid4
 
 import pytest
@@ -130,6 +131,36 @@ async def test_count(configure_db, create_product) -> None:
     assert await Product.count({"stock": {op.GTE: 1}}) == 3
     assert await Product.count({"stock": {op.GTE: 2, op.LT: 4}}) == 2
     assert await Product.count({"product_id": "missing"}) == 0
+
+
+@pytest.mark.asyncio
+async def test_increment_model_field(configure_db, create_product) -> None:
+    product = await create_product(stock=3)
+    assert product.id
+
+    await product.increment("stock", 5)
+    assert product.stock == 8
+    assert (await Product.get_by_id(product.id)).stock == 8
+
+    await product.increment("stock", -3)
+    await product.reload()
+    assert product.stock == 5
+
+
+@pytest.mark.asyncio
+async def test_increment_missing_model_field(configure_db) -> None:
+    class Counter(AsyncModel):
+        __collection__ = "counters"
+
+        visits: Optional[int] = None
+
+    counter = Counter()
+    await counter.save(exclude_none=True)
+    assert counter.id
+
+    await counter.increment("visits", 2)
+    assert counter.visits == 2
+    assert (await Counter.get_by_id(counter.id)).visits == 2
 
 
 @pytest.mark.asyncio

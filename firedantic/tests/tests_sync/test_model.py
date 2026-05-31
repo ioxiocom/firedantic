@@ -1,4 +1,5 @@
 from operator import attrgetter
+from typing import Optional
 from uuid import uuid4
 
 import pytest
@@ -123,6 +124,34 @@ def test_count(configure_db, create_product) -> None:
     assert Product.count({"stock": {op.GTE: 1}}) == 3
     assert Product.count({"stock": {op.GTE: 2, op.LT: 4}}) == 2
     assert Product.count({"product_id": "missing"}) == 0
+
+
+def test_increment_model_field(configure_db, create_product) -> None:
+    product = create_product(stock=3)
+    assert product.id
+
+    product.increment("stock", 5)
+    assert product.stock == 8
+    assert (Product.get_by_id(product.id)).stock == 8
+
+    product.increment("stock", -3)
+    product.reload()
+    assert product.stock == 5
+
+
+def test_increment_missing_model_field(configure_db) -> None:
+    class Counter(Model):
+        __collection__ = "counters"
+
+        visits: Optional[int] = None
+
+    counter = Counter()
+    counter.save(exclude_none=True)
+    assert counter.id
+
+    counter.increment("visits", 2)
+    assert counter.visits == 2
+    assert (Counter.get_by_id(counter.id)).visits == 2
 
 
 def test_get_by_ids(configure_db, create_company) -> None:

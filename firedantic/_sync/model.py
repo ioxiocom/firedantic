@@ -8,6 +8,7 @@ from google.cloud.firestore_v1 import (
     DocumentReference,
     DocumentSnapshot,
     FieldFilter,
+    Increment,
 )
 from google.cloud.firestore_v1.base_query import BaseQuery
 from google.cloud.firestore_v1.transaction import Transaction
@@ -24,6 +25,7 @@ from firedantic.exceptions import (
 
 TBareModel = TypeVar("TBareModel", bound="BareModel")
 TBareSubModel = TypeVar("TBareSubModel", bound="BareSubModel")
+Number = Union[int, float]
 logger = getLogger("firedantic")
 
 # https://firebase.google.com/docs/firestore/query-data/queries#query_operators
@@ -99,6 +101,49 @@ class BareModel(pydantic.BaseModel, ABC):
         else:
             doc_ref.set(data)
         setattr(self, self.__document_id__, doc_ref.id)
+
+    def increment(
+        self,
+        field: str,
+        amount: Number = 1,
+        transaction: Optional[Transaction] = None,
+    ) -> None:
+        """
+        Atomically increments or decrements a numeric field in the database.
+
+        :param field: Firestore field path to update.
+        :param amount: Amount to increment by. Use a negative value to decrement.
+        :param transaction: Optional transaction to use.
+        """
+        doc_ref = self._get_doc_ref()
+        data = {field: Increment(amount)}
+        if transaction is not None:
+            transaction.update(doc_ref, data)
+        else:
+            doc_ref.update(data)
+        self._increment_field_locally(field, amount)
+
+    def _increment_field_locally(self, field: str, amount: Number) -> None:
+        if "." in field:
+            return
+
+        model_field = field
+        if model_field not in self.__class__.model_fields:
+            for field_name, field_info in self.__class__.model_fields.items():
+                if field_info.alias == field:
+                    model_field = field_name
+                    break
+            else:
+                return
+
+        current_value = getattr(self, model_field, None)
+        if isinstance(current_value, (int, float)) and not isinstance(
+            current_value, bool
+        ):
+            value = current_value + amount
+        else:
+            value = amount
+        setattr(self, model_field, value)
 
     def delete(self, transaction: Optional[Transaction] = None) -> None:
         """
