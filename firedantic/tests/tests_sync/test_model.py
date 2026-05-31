@@ -115,6 +115,36 @@ def test_find(configure_db, create_company, create_product) -> None:
         Product.find({"product_id": {"<>": "a"}})
 
 
+def test_count(configure_db, create_product) -> None:
+    for p in TEST_PRODUCTS:
+        create_product(**p)
+
+    assert Product.count() == 4
+    assert Product.count({"stock": {op.GTE: 1}}) == 3
+    assert Product.count({"stock": {op.GTE: 2, op.LT: 4}}) == 2
+    assert Product.count({"product_id": "missing"}) == 0
+
+
+def test_get_by_ids(configure_db, create_company) -> None:
+    company_a: Company = create_company(company_id="1234555-1")
+    company_b: Company = create_company(company_id="1231231-2")
+
+    assert company_a.id
+    assert company_b.id
+    found = Company.get_by_ids([company_a.id, "missing", company_b.id])
+
+    assert {company.id for company in found} == {company_a.id, company_b.id}
+    assert {company.company_id for company in found} == {
+        company_a.company_id,
+        company_b.company_id,
+    }
+
+
+def test_get_by_ids_with_invalid_id(configure_db) -> None:
+    with pytest.raises(ModelNotFoundError):
+        Company.get_by_ids([""])
+
+
 def test_find_not_in(configure_db, create_company) -> None:
     ids = ["1234555-1", "1234567-8", "2131232-4", "4124432-4"]
     for company_id in ids:
@@ -359,6 +389,18 @@ def test_custom_id_model(configure_db) -> None:
     m = models[0]
     assert m.foo is not None
     assert m.bar == "bar"
+
+
+def test_custom_id_model_get_by_doc_ids(configure_db) -> None:
+    c = CustomIDModel(bar="bar")  # type: ignore
+    c.save()
+    assert c.foo
+
+    models = CustomIDModel.get_by_doc_ids([c.foo, "missing"])
+
+    assert len(models) == 1
+    assert models[0].foo == c.foo
+    assert models[0].bar == "bar"
 
 
 def test_custom_id_conflict(configure_db) -> None:

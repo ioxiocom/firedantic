@@ -181,27 +181,58 @@ class AsyncBareModel(pydantic.BaseModel, ABC):
         if offset is not None:
             query = query.offset(offset)  # type: ignore
 
-        def _cls(doc_id: str, data: Dict[str, Any]) -> TAsyncBareModel:
-            if cls.__document_id__ in data:
-                logger.warning(
-                    "%s document ID %s contains conflicting %s in data with value %s",
-                    cls.__name__,
-                    doc_id,
-                    cls.__document_id__,
-                    data[cls.__document_id__],
-                )
-            data[cls.__document_id__] = doc_id
-            model = cls(**data)
-            setattr(model, cls.__document_id__, doc_id)
-            return model
-
         return [
-            _cls(doc_id, doc_dict)
+            cls._create_from_doc_data(doc_id, doc_dict)
             async for doc_id, doc_dict in (
                 (doc.id, doc.to_dict()) async for doc in query.stream(transaction=transaction)  # type: ignore
             )
             if doc_dict is not None
         ]
+
+    @classmethod
+    async def count(
+        cls: Type[TAsyncBareModel],
+        filter_: Optional[Dict[str, Union[str, dict]]] = None,
+        transaction: Optional[AsyncTransaction] = None,
+    ) -> int:
+        """
+        Returns the number of models matching the given filter.
+
+        Example: `Company.count()`.
+        Example: `Company.count({"owner.first_name": "John"})`.
+
+        :param filter_: The filter criteria.
+        :param transaction: Optional transaction to use.
+        :return: Number of matching models.
+        """
+        query: Union[AsyncQuery, AsyncCollectionReference] = cls._get_col_ref()
+        if filter_:
+            for key, value in filter_.items():
+                query = cls._add_filter(query, key, value)
+
+        aggregation_results = await query.count().get(transaction=transaction)  # type: ignore
+        for aggregation_result in aggregation_results:
+            if len(aggregation_result) == 0:
+                continue
+            return int(aggregation_result[0].value)
+        return 0
+
+    @classmethod
+    def _create_from_doc_data(
+        cls: Type[TAsyncBareModel], doc_id: str, data: Dict[str, Any]
+    ) -> TAsyncBareModel:
+        if cls.__document_id__ in data:
+            logger.warning(
+                "%s document ID %s contains conflicting %s in data with value %s",
+                cls.__name__,
+                doc_id,
+                cls.__document_id__,
+                data[cls.__document_id__],
+            )
+        data[cls.__document_id__] = doc_id
+        model = cls(**data)
+        setattr(model, cls.__document_id__, doc_id)
+        return model
 
     @classmethod
     def _add_filter(
@@ -279,10 +310,47 @@ class AsyncBareModel(pydantic.BaseModel, ABC):
             raise ModelNotFoundError(
                 f"No '{cls.__name__}' found with {cls.__document_id__} '{doc_id}'"
             )
-        data[cls.__document_id__] = doc_id
-        model = cls(**data)
-        setattr(model, cls.__document_id__, doc_id)
-        return model
+        return cls._create_from_doc_data(doc_id, data)
+
+    @classmethod
+    async def get_by_doc_ids(
+        cls: Type[TAsyncBareModel],
+        doc_ids: Iterable[str],
+        transaction: Optional[AsyncTransaction] = None,
+    ) -> List[TAsyncBareModel]:
+        """
+        Returns models matching the given document IDs.
+
+        Missing documents are omitted from the returned list.
+
+        :param doc_ids: Document IDs to fetch.
+        :param transaction: Optional transaction to use.
+        :return: List of found models.
+        :raise ModelNotFoundError: Raised if a document ID is invalid.
+        """
+        doc_refs = []
+        for doc_id in doc_ids:
+            try:
+                cls._validate_document_id(doc_id)
+            except InvalidDocumentID as e:
+                raise ModelNotFoundError(
+                    f"No '{cls.__name__}' found with {cls.__document_id__} '{doc_id}'"
+                ) from e
+            doc_refs.append(cls._get_col_ref().document(doc_id))
+        if len(doc_refs) == 0:
+            return []
+
+        return [
+            cls._create_from_doc_data(doc_id, doc_dict)
+            async for doc_id, doc_dict in (
+                (doc.id, doc.to_dict())
+                async for doc in CONFIGURATIONS["db"].get_all(
+                    doc_refs,
+                    transaction=transaction,
+                )
+            )
+            if doc_dict is not None
+        ]
 
     @classmethod
     async def truncate_collection(cls, batch_size: int = 128) -> int:
@@ -372,6 +440,20 @@ class AsyncModel(AsyncBareModel):
         """
         return await cls.get_by_doc_id(id_, transaction=transaction)
 
+    @classmethod
+    async def get_by_ids(
+        cls: Type[TAsyncBareModel],
+        ids: Iterable[str],
+        transaction: Optional[AsyncTransaction] = None,
+    ) -> List[TAsyncBareModel]:
+        """
+        Get models by document IDs.
+
+        :param ids: Document IDs.
+        :param transaction: Optional transaction to use.
+        """
+        return await cls.get_by_doc_ids(ids, transaction=transaction)
+
 
 class AsyncBareSubCollection(ABC):
     __collection_tpl__: Optional[str] = None
@@ -444,6 +526,20 @@ class AsyncSubModel(AsyncBareSubModel):
         :raises ModelNotFoundError:
         """
         return await cls.get_by_doc_id(id_, transaction=transaction)
+
+    @classmethod
+    async def get_by_ids(
+        cls: Type[TAsyncBareModel],
+        ids: Iterable[str],
+        transaction: Optional[AsyncTransaction] = None,
+    ) -> List[TAsyncBareModel]:
+        """
+        Get items by document IDs.
+
+        :param ids: Document IDs.
+        :param transaction: Optional transaction to use.
+        """
+        return await cls.get_by_doc_ids(ids, transaction=transaction)
 
 
 class AsyncSubCollection(AsyncBareSubCollection, ABC):

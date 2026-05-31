@@ -92,10 +92,20 @@ Product.find({"stock": {">=": 3}})
 Product.find({"stock": {op.GTE: 3}})
 Product.find({"stock": {">=": 1}}, order_by=[('unit_value', Query.ASCENDING)], limit=25, offset=50)
 Product.find(order_by=[('unit_value', Query.ASCENDING), ('stock', Query.DESCENDING)], limit=2)
+
+# Count documents, with or without filters
+Product.count()
+Product.count({"stock": {op.GTE: 3}})
+
+# Fetch multiple documents by Firestore document ID in one batch request
+Product.get_by_ids(["firestore-doc-id-1", "firestore-doc-id-2"])
 ```
 
 The query operators are found at
 [https://firebase.google.com/docs/firestore/query-data/queries#query_operators](https://firebase.google.com/docs/firestore/query-data/queries#query_operators).
+
+If your model customizes the document ID field by extending `BareModel`, use
+`get_by_doc_ids()` instead of `get_by_ids()`.
 
 ### Async usage
 
@@ -143,6 +153,12 @@ async def main():
     found_bob = await Person.get_by_id(bob.id)
     assert bob.id == found_bob.id
     print(f"Found Bob: {found_bob.id}")
+
+    people = await Person.get_by_ids([alice.id, bob.id])
+    print(f"Found {len(people)} people")
+
+    total_people = await Person.count()
+    print(f"Total people: {total_people}")
 
     await alice.delete()
     print("Deleted Alice")
@@ -327,13 +343,17 @@ Firedantic has basic support for
 The following methods can be used in a transaction:
 
 - `Model.delete(transaction=transaction)`
+- `Model.count(transaction=transaction)`
 - `Model.find_one(transaction=transaction)`
 - `Model.find(transaction=transaction)`
 - `Model.get_by_doc_id(transaction=transaction)`
+- `Model.get_by_doc_ids(transaction=transaction)`
 - `Model.get_by_id(transaction=transaction)`
+- `Model.get_by_ids(transaction=transaction)`
 - `Model.reload(transaction=transaction)`
 - `Model.save(transaction=transaction)`
 - `SubModel.get_by_id(transaction=transaction)`
+- `SubModel.get_by_ids(transaction=transaction)`
 
 When using transactions, note that read operations must come before write operations.
 
