@@ -135,6 +135,10 @@ assert product.stock == 12
 This uses Firestore's atomic increment operation. If the field does not exist or the
 current field value is not numeric, Firestore sets the field to the given amount.
 
+Nested fields can be incremented with a dotted path, e.g. `"stats.visits"`. When
+`increment` is called with a `transaction`, the local model is not updated since the
+write only applies once the transaction commits; call `reload()` afterwards.
+
 ### Async usage
 
 Firedantic can also be used in an async way, like this:

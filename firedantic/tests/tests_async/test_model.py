@@ -1,11 +1,11 @@
 from operator import attrgetter
-from typing import Optional
+from typing import Dict, Optional
 from uuid import uuid4
 
 import pytest
 from google.cloud.firestore import Query, async_transactional
 from google.cloud.firestore_v1.async_transaction import AsyncTransaction
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 import firedantic.operators as op
 from firedantic import AsyncModel, get_async_transaction
@@ -161,6 +161,63 @@ async def test_increment_missing_model_field(configure_db) -> None:
     await counter.increment("visits", 2)
     assert counter.visits == 2
     assert (await Counter.get_by_id(counter.id)).visits == 2
+
+
+@pytest.mark.asyncio
+async def test_increment_nested_field(configure_db) -> None:
+    class Stats(BaseModel):
+        visits: int = 0
+        by_page: Dict[str, int] = {}
+
+    class Site(AsyncModel):
+        __collection__ = "sites"
+
+        stats: Stats
+
+    site = Site(stats=Stats(visits=1, by_page={"home": 2}))
+    await site.save()
+    assert site.id
+
+    await site.increment("stats.visits", 3)
+    await site.increment("stats.by_page.home", 1)
+    await site.increment("stats.by_page.about", 5)
+    assert site.stats.visits == 4
+    assert site.stats.by_page == {"home": 3, "about": 5}
+    assert (await Site.get_by_id(site.id)).stats == site.stats
+
+
+@pytest.mark.asyncio
+async def test_increment_serialization_alias_field(configure_db) -> None:
+    class AliasCounter(AsyncModel):
+        __collection__ = "aliasCounters"
+
+        hits: int = Field(
+            default=0, serialization_alias="hitsV2", validation_alias="hitsV2"
+        )
+
+    counter = AliasCounter()
+    await counter.save()
+    assert counter.id
+
+    await counter.increment("hitsV2", 2)
+    assert counter.hits == 2
+    assert (await AliasCounter.get_by_id(counter.id)).hits == 2
+
+
+@pytest.mark.asyncio
+async def test_increment_in_transaction(configure_db, create_product) -> None:
+    @async_transactional
+    async def increment_stock(transaction: AsyncTransaction, product: Product) -> None:
+        await product.increment("stock", 5, transaction=transaction)
+
+    product = await create_product(stock=3)
+
+    t = get_async_transaction()
+    await increment_stock(t, product)
+    assert product.stock == 3
+
+    await product.reload()
+    assert product.stock == 8
 
 
 @pytest.mark.asyncio

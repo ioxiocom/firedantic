@@ -62,6 +62,41 @@ def _get_col_ref(cls, name: Optional[str]) -> CollectionReference:
     return collection
 
 
+def _resolve_model_field(model: pydantic.BaseModel, key: str) -> Optional[str]:
+    """
+    Returns the name of the model field stored in Firestore under the given key.
+    """
+    model_fields = model.__class__.model_fields
+    if key in model_fields:
+        return key
+    for field_name, field_info in model_fields.items():
+        if key in (
+            field_info.alias,
+            field_info.serialization_alias,
+            field_info.validation_alias,
+        ):
+            return field_name
+    return None
+
+
+def _get_child_value(value: Any, key: str) -> Any:
+    if isinstance(value, pydantic.BaseModel):
+        model_field = _resolve_model_field(value, key)
+        return None if model_field is None else getattr(value, model_field, None)
+    if isinstance(value, dict):
+        return value.get(key)
+    return None
+
+
+def _incremented(current_value: Any, amount: Number) -> Number:
+    """
+    Mirrors Firestore's increment: non-numeric values are replaced by the amount.
+    """
+    if isinstance(current_value, (int, float)) and not isinstance(current_value, bool):
+        return current_value + amount
+    return amount
+
+
 class BareModel(pydantic.BaseModel, ABC):
     """
     Base model class.
@@ -111,6 +146,15 @@ class BareModel(pydantic.BaseModel, ABC):
         """
         Atomically increments or decrements a numeric field in the database.
 
+        The local model is updated as well, including nested fields addressed with a
+        dotted path such as `"stats.visits"`. If the path can not be resolved on the
+        local model (e.g. an intermediate value is `None`), only the database is
+        updated; call `reload()` to refresh the model.
+
+        When a transaction is given the local model is not updated, since the write
+        only takes effect if the transaction commits. Call `reload()` after the
+        transaction has completed.
+
         :param field: Firestore field path to update.
         :param amount: Amount to increment by. Use a negative value to decrement.
         :param transaction: Optional transaction to use.
@@ -121,29 +165,21 @@ class BareModel(pydantic.BaseModel, ABC):
             transaction.update(doc_ref, data)
         else:
             doc_ref.update(data)
-        self._increment_field_locally(field, amount)
+            self._increment_field_locally(field, amount)
 
     def _increment_field_locally(self, field: str, amount: Number) -> None:
-        if "." in field:
-            return
+        *parents, last = field.split(".")
+        target: Any = self
+        for part in parents:
+            target = _get_child_value(target, part)
 
-        model_field = field
-        if model_field not in self.__class__.model_fields:
-            for field_name, field_info in self.__class__.model_fields.items():
-                if field_info.alias == field:
-                    model_field = field_name
-                    break
-            else:
-                return
-
-        current_value = getattr(self, model_field, None)
-        if isinstance(current_value, (int, float)) and not isinstance(
-            current_value, bool
-        ):
-            value = current_value + amount
-        else:
-            value = amount
-        setattr(self, model_field, value)
+        if isinstance(target, pydantic.BaseModel):
+            model_field = _resolve_model_field(target, last)
+            if model_field is not None:
+                current_value = getattr(target, model_field, None)
+                setattr(target, model_field, _incremented(current_value, amount))
+        elif isinstance(target, dict):
+            target[last] = _incremented(target.get(last), amount)
 
     def delete(self, transaction: Optional[Transaction] = None) -> None:
         """
@@ -557,10 +593,10 @@ class SubModel(BareSubModel):
 
     @classmethod
     def get_by_id(
-        cls: Type[TBareModel],
+        cls: Type[TBareSubModel],
         id_: str,
         transaction: Optional[Transaction] = None,
-    ) -> TBareModel:
+    ) -> TBareSubModel:
         """
         Get single item by document ID
 
@@ -572,10 +608,10 @@ class SubModel(BareSubModel):
 
     @classmethod
     def get_by_ids(
-        cls: Type[TBareModel],
+        cls: Type[TBareSubModel],
         ids: Iterable[str],
         transaction: Optional[Transaction] = None,
-    ) -> List[TBareModel]:
+    ) -> List[TBareSubModel]:
         """
         Get items by document IDs.
 
