@@ -18,8 +18,9 @@ pip install firedantic
 
 ## Usage
 
-In your application you will need to configure the firestore db client and optionally
-the collection prefix, which by default is empty.
+For the model methods below, configure the Firestore client and optionally the
+collection prefix, which defaults to empty. For multiple clients or tenants, use
+[explicit stores](#explicit-stores) instead. They do not require `configure()`.
 
 ```python
 from os import environ
@@ -205,6 +206,61 @@ async def main():
 if __name__ == "__main__":
     asyncio.run(main())
 ```
+
+## Explicit stores
+
+`AsyncStore` and `Store` let you pass a client and collection prefix explicitly.
+Two stores can use the same model class and document ID concurrently without
+changing `configure()` or each other's paths.
+
+```python
+from firedantic import AsyncModel, AsyncStore
+from google.cloud.firestore_v1 import AsyncClient
+
+
+class Student(AsyncModel):
+    __collection__ = "students"
+    name: str
+
+
+async def example(client: AsyncClient):
+    west = AsyncStore(client, prefix="tenants/west/")
+    east = AsyncStore(client, prefix="tenants/east/")
+
+    await west.save(Student(id="42", name="Ada"))
+    await east.save(Student(id="42", name="Ben"))
+    ada = await west.get(Student, "42")  # tenants/west/students/42
+    assert ada.name == "Ada"
+    assert (await east.find_one(Student, {"name": "Ben"})).id == "42"
+
+    batch = west.batch()
+    ada.name = "Ada L."
+    await west.save(ada, batch=batch)
+    await batch.commit()
+```
+
+For synchronous code use `Store`, `Client` and `Model` without `await`.
+An empty prefix uses top-level collections; `test-` prefixes collection names.
+A document path prefix must include the trailing slash, as in `tenants/west/`.
+Applications own the client lifetime and must authorize the prefix before
+constructing a store. Routing does not enforce access permissions or add a
+`tenant_id` field.
+
+- `get` and `find_one` raise `ModelNotFoundError` on a miss. `get_many` omits
+  missing documents. `find` and `count` use the same filters as model queries.
+- A store binds the models it reads or saves to that store instance. Keep using
+  `store.save(model)`, `store.reload(model)`, `store.increment(model, field)`
+  and `store.delete(model)` with the same instance. Another store (even with
+  identical settings) or an implicit `model.save()` raises `StoreMismatchError`.
+  Binding is private, not part of `model_dump()` or the stored document.
+- Use `store.transaction()` with the Firestore transaction decorator and pass
+  `transaction=tx` to the store's reads and writes. For batched writes use
+  `batch=store.batch()` and commit the batch as above. Store methods reject
+  writers created elsewhere. Direct calls to the underlying SDK are outside
+  these checks.
+- Store operations use model fields and serialization, not overrides of public
+  persistence methods. Pass the store to domain helpers too: a class call like
+  `Student.find()` still uses the legacy global configuration.
 
 ## Subcollections
 

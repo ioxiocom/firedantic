@@ -12,3 +12,7 @@ class ModelNotFoundError(ModelError):
 
 class CollectionNotDefined(ModelError):
     """Raised when the model collection is not defined."""
+
+
+class StoreMismatchError(ModelError):
+    """A model, batch or transaction belongs to another store."""
