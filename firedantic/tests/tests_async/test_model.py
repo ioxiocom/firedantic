@@ -1,10 +1,11 @@
 from operator import attrgetter
+from typing import Dict, Optional
 from uuid import uuid4
 
 import pytest
 from google.cloud.firestore import Query, async_transactional
 from google.cloud.firestore_v1.async_transaction import AsyncTransaction
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 import firedantic.operators as op
 from firedantic import AsyncModel, get_async_transaction
@@ -119,6 +120,126 @@ async def test_find(configure_db, create_company, create_product) -> None:
 
     with pytest.raises(ValueError):
         await Product.find({"product_id": {"<>": "a"}})
+
+
+@pytest.mark.asyncio
+async def test_count(configure_db, create_product) -> None:
+    for p in TEST_PRODUCTS:
+        await create_product(**p)
+
+    assert await Product.count() == 4
+    assert await Product.count({"stock": {op.GTE: 1}}) == 3
+    assert await Product.count({"stock": {op.GTE: 2, op.LT: 4}}) == 2
+    assert await Product.count({"product_id": "missing"}) == 0
+
+
+@pytest.mark.asyncio
+async def test_increment_model_field(configure_db, create_product) -> None:
+    product = await create_product(stock=3)
+    assert product.id
+
+    await product.increment("stock", 5)
+    assert product.stock == 8
+    assert (await Product.get_by_id(product.id)).stock == 8
+
+    await product.increment("stock", -3)
+    await product.reload()
+    assert product.stock == 5
+
+
+@pytest.mark.asyncio
+async def test_increment_missing_model_field(configure_db) -> None:
+    class Counter(AsyncModel):
+        __collection__ = "counters"
+
+        visits: Optional[int] = None
+
+    counter = Counter()
+    await counter.save(exclude_none=True)
+    assert counter.id
+
+    await counter.increment("visits", 2)
+    assert counter.visits == 2
+    assert (await Counter.get_by_id(counter.id)).visits == 2
+
+
+@pytest.mark.asyncio
+async def test_increment_nested_field(configure_db) -> None:
+    class Stats(BaseModel):
+        visits: int = 0
+        by_page: Dict[str, int] = {}
+
+    class Site(AsyncModel):
+        __collection__ = "sites"
+
+        stats: Stats
+
+    site = Site(stats=Stats(visits=1, by_page={"home": 2}))
+    await site.save()
+    assert site.id
+
+    await site.increment("stats.visits", 3)
+    await site.increment("stats.by_page.home", 1)
+    await site.increment("stats.by_page.about", 5)
+    assert site.stats.visits == 4
+    assert site.stats.by_page == {"home": 3, "about": 5}
+    assert (await Site.get_by_id(site.id)).stats == site.stats
+
+
+@pytest.mark.asyncio
+async def test_increment_serialization_alias_field(configure_db) -> None:
+    class AliasCounter(AsyncModel):
+        __collection__ = "aliasCounters"
+
+        hits: int = Field(
+            default=0, serialization_alias="hitsV2", validation_alias="hitsV2"
+        )
+
+    counter = AliasCounter()
+    await counter.save()
+    assert counter.id
+
+    await counter.increment("hitsV2", 2)
+    assert counter.hits == 2
+    assert (await AliasCounter.get_by_id(counter.id)).hits == 2
+
+
+@pytest.mark.asyncio
+async def test_increment_in_transaction(configure_db, create_product) -> None:
+    @async_transactional
+    async def increment_stock(transaction: AsyncTransaction, product: Product) -> None:
+        await product.increment("stock", 5, transaction=transaction)
+
+    product = await create_product(stock=3)
+
+    t = get_async_transaction()
+    await increment_stock(t, product)
+    assert product.stock == 3
+
+    await product.reload()
+    assert product.stock == 8
+
+
+@pytest.mark.asyncio
+async def test_get_by_ids(configure_db, create_company) -> None:
+    company_a: Company = await create_company(company_id="1234555-1")
+    company_b: Company = await create_company(company_id="1231231-2")
+
+    assert company_a.id
+    assert company_b.id
+    found = await Company.get_by_ids([company_a.id, "missing", company_b.id])
+
+    assert {company.id for company in found} == {company_a.id, company_b.id}
+    assert {company.company_id for company in found} == {
+        company_a.company_id,
+        company_b.company_id,
+    }
+
+
+@pytest.mark.asyncio
+async def test_get_by_ids_with_invalid_id(configure_db) -> None:
+    with pytest.raises(ModelNotFoundError):
+        await Company.get_by_ids([""])
 
 
 @pytest.mark.asyncio
@@ -383,6 +504,19 @@ async def test_custom_id_model(configure_db) -> None:
     m = models[0]
     assert m.foo is not None
     assert m.bar == "bar"
+
+
+@pytest.mark.asyncio
+async def test_custom_id_model_get_by_doc_ids(configure_db) -> None:
+    c = CustomIDModel(bar="bar")  # type: ignore
+    await c.save()
+    assert c.foo
+
+    models = await CustomIDModel.get_by_doc_ids([c.foo, "missing"])
+
+    assert len(models) == 1
+    assert models[0].foo == c.foo
+    assert models[0].bar == "bar"
 
 
 @pytest.mark.asyncio

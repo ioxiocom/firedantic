@@ -7,10 +7,10 @@ from google.cloud.firestore_admin_v1 import ListIndexesResponse
 from firedantic import (
     CONFIGURATIONS,
     Model,
-    collection_group_index,
-    collection_index,
     set_up_composite_indexes,
     set_up_composite_indexes_and_ttl_policies,
+    collection_group_index,
+    collection_index,
 )
 from firedantic.common import IndexField
 from firedantic.tests.tests_sync.conftest import MockListIndexOperation

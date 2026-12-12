@@ -1,10 +1,11 @@
 from operator import attrgetter
+from typing import Dict, Optional
 from uuid import uuid4
 
 import pytest
 from google.cloud.firestore import Query, transactional
 from google.cloud.firestore_v1.transaction import Transaction
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 import firedantic.operators as op
 from firedantic import Model, get_transaction
@@ -113,6 +114,118 @@ def test_find(configure_db, create_company, create_product) -> None:
 
     with pytest.raises(ValueError):
         Product.find({"product_id": {"<>": "a"}})
+
+
+def test_count(configure_db, create_product) -> None:
+    for p in TEST_PRODUCTS:
+        create_product(**p)
+
+    assert Product.count() == 4
+    assert Product.count({"stock": {op.GTE: 1}}) == 3
+    assert Product.count({"stock": {op.GTE: 2, op.LT: 4}}) == 2
+    assert Product.count({"product_id": "missing"}) == 0
+
+
+def test_increment_model_field(configure_db, create_product) -> None:
+    product = create_product(stock=3)
+    assert product.id
+
+    product.increment("stock", 5)
+    assert product.stock == 8
+    assert (Product.get_by_id(product.id)).stock == 8
+
+    product.increment("stock", -3)
+    product.reload()
+    assert product.stock == 5
+
+
+def test_increment_missing_model_field(configure_db) -> None:
+    class Counter(Model):
+        __collection__ = "counters"
+
+        visits: Optional[int] = None
+
+    counter = Counter()
+    counter.save(exclude_none=True)
+    assert counter.id
+
+    counter.increment("visits", 2)
+    assert counter.visits == 2
+    assert (Counter.get_by_id(counter.id)).visits == 2
+
+
+def test_increment_nested_field(configure_db) -> None:
+    class Stats(BaseModel):
+        visits: int = 0
+        by_page: Dict[str, int] = {}
+
+    class Site(Model):
+        __collection__ = "sites"
+
+        stats: Stats
+
+    site = Site(stats=Stats(visits=1, by_page={"home": 2}))
+    site.save()
+    assert site.id
+
+    site.increment("stats.visits", 3)
+    site.increment("stats.by_page.home", 1)
+    site.increment("stats.by_page.about", 5)
+    assert site.stats.visits == 4
+    assert site.stats.by_page == {"home": 3, "about": 5}
+    assert (Site.get_by_id(site.id)).stats == site.stats
+
+
+def test_increment_serialization_alias_field(configure_db) -> None:
+    class AliasCounter(Model):
+        __collection__ = "aliasCounters"
+
+        hits: int = Field(
+            default=0, serialization_alias="hitsV2", validation_alias="hitsV2"
+        )
+
+    counter = AliasCounter()
+    counter.save()
+    assert counter.id
+
+    counter.increment("hitsV2", 2)
+    assert counter.hits == 2
+    assert (AliasCounter.get_by_id(counter.id)).hits == 2
+
+
+def test_increment_in_transaction(configure_db, create_product) -> None:
+    @transactional
+    def increment_stock(transaction: Transaction, product: Product) -> None:
+        product.increment("stock", 5, transaction=transaction)
+
+    product = create_product(stock=3)
+
+    t = get_transaction()
+    increment_stock(t, product)
+    assert product.stock == 3
+
+    product.reload()
+    assert product.stock == 8
+
+
+def test_get_by_ids(configure_db, create_company) -> None:
+    company_a: Company = create_company(company_id="1234555-1")
+    company_b: Company = create_company(company_id="1231231-2")
+
+    assert company_a.id
+    assert company_b.id
+    found = Company.get_by_ids([company_a.id, "missing", company_b.id])
+
+    assert {company.id for company in found} == {company_a.id, company_b.id}
+    assert {company.company_id for company in found} == {
+        company_a.company_id,
+        company_b.company_id,
+    }
+
+
+def test_get_by_ids_with_invalid_id(configure_db) -> None:
+    with pytest.raises(ModelNotFoundError):
+        Company.get_by_ids([""])
 
 
 def test_find_not_in(configure_db, create_company) -> None:
@@ -359,6 +472,18 @@ def test_custom_id_model(configure_db) -> None:
     m = models[0]
     assert m.foo is not None
     assert m.bar == "bar"
+
+
+def test_custom_id_model_get_by_doc_ids(configure_db) -> None:
+    c = CustomIDModel(bar="bar")  # type: ignore
+    c.save()
+    assert c.foo
+
+    models = CustomIDModel.get_by_doc_ids([c.foo, "missing"])
+
+    assert len(models) == 1
+    assert models[0].foo == c.foo
+    assert models[0].bar == "bar"
 
 
 def test_custom_id_conflict(configure_db) -> None:

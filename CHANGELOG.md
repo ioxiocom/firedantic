@@ -7,6 +7,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- Optional `Store` and `AsyncStore` APIs for independent clients and collection
+  prefixes. `StoreMismatchError` reports mixed store models and writers. Existing
+  `configure()` and model methods remain available.
+
 ## [0.12.0] - 2025-11-20
 
 ### Changed
